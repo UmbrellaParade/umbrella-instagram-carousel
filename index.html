@@ -1,0 +1,273 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light">
+    <title>Umbrella Instagram Carousel</title>
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="./src/styles.css">
+  </head>
+  <body>
+    <header class="app-header">
+      <div>
+        <p class="eyebrow">Umbrella Parade</p>
+        <h1>Instagram Carousel Studio</h1>
+      </div>
+      <div class="header-actions">
+        <span class="status-pill">Phase 1</span>
+        <span class="status-pill quiet">APIなし</span>
+        <span class="status-pill safe">本番分離</span>
+      </div>
+    </header>
+
+    <main class="app-shell">
+      <nav class="side-nav" aria-label="画面切り替え">
+        <button class="nav-button active" type="button" data-view="home">ホーム</button>
+        <button class="nav-button" type="button" data-view="select">漫画選択</button>
+        <button class="nav-button" type="button" data-view="carousel">カルーセル作成</button>
+        <button class="nav-button" type="button" data-view="post">投稿</button>
+      </nav>
+
+      <section class="workspace">
+        <section class="view active" id="view-home">
+          <div class="section-heading">
+            <div>
+              <p class="eyebrow">Dashboard</p>
+              <h2>今日のInstagram作業</h2>
+            </div>
+            <button class="secondary" type="button" id="clearDone">投稿済みを非表示</button>
+          </div>
+
+          <div class="metric-grid">
+            <article class="metric-card">
+              <span>今日Instagram用に作る投稿</span>
+              <strong id="metricToday">0</strong>
+            </article>
+            <article class="metric-card">
+              <span>未作成カルーセル数</span>
+              <strong id="metricUncreated">0</strong>
+            </article>
+            <article class="metric-card">
+              <span>投稿待ち数</span>
+              <strong id="metricWaiting">0</strong>
+            </article>
+            <article class="metric-card">
+              <span>投稿済み数</span>
+              <strong id="metricPosted">0</strong>
+            </article>
+          </div>
+
+          <div class="content-grid two">
+            <section class="panel">
+              <div class="panel-title">
+                <h3>今日の候補</h3>
+                <span id="todayDate"></span>
+              </div>
+              <div class="compact-list" id="todayList"></div>
+            </section>
+            <section class="panel">
+              <div class="panel-title">
+                <h3>保存先</h3>
+                <span>分離保存</span>
+              </div>
+              <dl class="storage-list">
+                <div>
+                  <dt>メタデータ</dt>
+                  <dd>localStorage: umbrellaInstagramCarousel.v1.projects</dd>
+                </div>
+                <div>
+                  <dt>画像</dt>
+                  <dd>IndexedDB: umbrellaInstagramCarouselPhase1/images</dd>
+                </div>
+                <div>
+                  <dt>本番予約</dt>
+                  <dd>未接続</dd>
+                </div>
+              </dl>
+            </section>
+          </div>
+        </section>
+
+        <section class="view" id="view-select">
+          <div class="section-heading">
+            <div>
+              <p class="eyebrow">Comic Source</p>
+              <h2>漫画選択</h2>
+            </div>
+            <button class="primary" type="button" id="chooseImageTop">画像を読み込む</button>
+          </div>
+
+          <div class="content-grid split">
+            <section class="panel control-panel">
+              <label class="field">
+                <span>キャラ</span>
+                <select id="characterSelect">
+                  <option>ヴェル13世</option>
+                  <option>カーラ・マンソン</option>
+                  <option>べるぼ</option>
+                  <option>アマモリ</option>
+                  <option>アマベル</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>日付</span>
+                <input id="workDate" type="date">
+              </label>
+              <label class="field">
+                <span>タイトル</span>
+                <input id="projectTitle" type="text" placeholder="ファイル名から自動入力">
+              </label>
+              <div class="field">
+                <span>絞り込み</span>
+                <div class="segmented" id="statusFilters">
+                  <button class="active" type="button" data-status="all">すべて</button>
+                  <button type="button" data-status="unposted">未投稿</button>
+                  <button type="button" data-status="waiting">予約済み</button>
+                  <button type="button" data-status="posted">投稿済み</button>
+                </div>
+              </div>
+              <input id="imageInput" type="file" accept="image/*" hidden>
+              <div class="drop-zone" id="dropZone" tabindex="0" role="button">
+                <strong>4コマ画像をドロップ</strong>
+                <span>PNG / JPG / WebP</span>
+              </div>
+            </section>
+
+            <section class="panel preview-panel">
+              <div class="panel-title">
+                <h3>漫画画像プレビュー</h3>
+                <span id="sourceMeta">未選択</span>
+              </div>
+              <div class="image-preview" id="imagePreview">
+                <span>画像未選択</span>
+              </div>
+            </section>
+          </div>
+
+          <section class="panel">
+            <div class="panel-title">
+              <h3>漫画リスト</h3>
+              <span id="projectCount">0件</span>
+            </div>
+            <div class="project-list" id="projectList"></div>
+          </section>
+        </section>
+
+        <section class="view" id="view-carousel">
+          <div class="section-heading">
+            <div>
+              <p class="eyebrow">Carousel Builder</p>
+              <h2>カルーセル作成</h2>
+            </div>
+            <div class="button-row">
+              <button class="secondary" type="button" id="autoSplit">自動分割</button>
+              <button class="primary" type="button" id="downloadAll">一括ダウンロード</button>
+            </div>
+          </div>
+
+          <div class="content-grid builder">
+            <section class="panel source-panel">
+              <div class="panel-title">
+                <h3>元画像</h3>
+                <span id="boundaryModeLabel">境界線</span>
+              </div>
+              <canvas id="sourceCanvas" width="960" height="720"></canvas>
+            </section>
+
+            <section class="panel control-panel">
+              <label class="field">
+                <span>分割</span>
+                <input id="splitCount" type="number" min="4" max="8" value="4">
+              </label>
+              <label class="field">
+                <span>方向</span>
+                <select id="splitMode">
+                  <option value="auto">自動</option>
+                  <option value="vertical">縦に分割</option>
+                  <option value="horizontal">横に分割</option>
+                  <option value="grid">グリッド</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>サイズ</span>
+                <select id="outputPreset">
+                  <option value="portrait">1080 x 1350</option>
+                  <option value="square">1080 x 1080</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>配置</span>
+                <select id="fitMode">
+                  <option value="contain">全体を入れる</option>
+                  <option value="cover">画面いっぱい</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>背景</span>
+                <input id="backgroundColor" type="color" value="#f8fafc">
+              </label>
+              <div class="toggle-row">
+                <label><input id="includeCover" type="checkbox"> 表紙を付ける</label>
+                <label><input id="includeCta" type="checkbox"> CTAを付ける</label>
+              </div>
+              <label class="field">
+                <span>CTA</span>
+                <input id="ctaText" type="text" value="保存してあとで読む">
+              </label>
+              <div class="boundary-controls" id="boundaryControls"></div>
+            </section>
+          </div>
+
+          <section class="panel">
+            <div class="panel-title">
+              <h3>分割プレビュー</h3>
+              <span id="slideCount">0枚</span>
+            </div>
+            <div class="slide-grid" id="slideGrid"></div>
+          </section>
+        </section>
+
+        <section class="view" id="view-post">
+          <div class="section-heading">
+            <div>
+              <p class="eyebrow">Post Draft</p>
+              <h2>投稿</h2>
+            </div>
+            <div class="button-row">
+              <button class="secondary" type="button" id="markWaiting">投稿待ちにする</button>
+              <button class="primary" type="button" id="markPosted">投稿済みにする</button>
+            </div>
+          </div>
+
+          <div class="content-grid two">
+            <section class="panel">
+              <label class="field">
+                <span>Instagram投稿文</span>
+                <textarea id="captionText" rows="8"></textarea>
+              </label>
+              <label class="field">
+                <span>ハッシュタグ</span>
+                <textarea id="hashtagText" rows="4">#UmbrellaParade #4コマ漫画 #創作漫画</textarea>
+              </label>
+            </section>
+            <section class="panel">
+              <div class="post-actions">
+                <button class="disabled" type="button" disabled>今すぐ投稿</button>
+                <button class="disabled" type="button" disabled>予約投稿</button>
+              </div>
+              <div class="result-box">
+                <span>投稿結果</span>
+                <strong id="postResult">Phase 1では未送信</strong>
+              </div>
+              <div class="mini-preview" id="postPreview"></div>
+            </section>
+          </div>
+        </section>
+      </section>
+    </main>
+
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+    <script type="module" src="./src/app.js"></script>
+  </body>
+</html>
