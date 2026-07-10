@@ -67,9 +67,12 @@ async function runSmoke() {
     if (initial.slides < 4) {
       throw new Error(`Expected at least 4 slides, got ${initial.slides}`);
     }
-    if (!initial.sourceMeta.includes("1200 x 2400")) {
-      throw new Error(`Unexpected source metadata: ${initial.sourceMeta}`);
-    }
+  if (!initial.sourceMeta.includes("1200 x 2400")) {
+    throw new Error(`Unexpected source metadata: ${initial.sourceMeta}`);
+  }
+  if (!initial.firstSlideMeta.includes("1080 x 608")) {
+    throw new Error(`Expected landscape output for wide panels, got ${initial.firstSlideMeta}`);
+  }
 
     const withExtras = await evaluate(client, extrasTestSource());
     if (withExtras.slides < 6) {
@@ -165,7 +168,8 @@ function syntheticImageTestSource() {
       sourceMeta: document.querySelector("#sourceMeta")?.textContent || "",
       slideCount: document.querySelector("#slideCount")?.textContent || "",
       projectCards: document.querySelectorAll(".project-card").length,
-      firstSlide: document.querySelector(".slide-card h4")?.textContent || ""
+      firstSlide: document.querySelector(".slide-card h4")?.textContent || "",
+      firstSlideMeta: document.querySelector(".slide-card p")?.textContent || ""
     };
   }})()`;
 }

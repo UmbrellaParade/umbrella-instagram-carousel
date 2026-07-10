@@ -11,6 +11,7 @@ const state = {
   selectedId: null,
   statusFilter: "all",
   sourceImage: null,
+  renderSource: null,
   sourceObjectUrl: "",
   slides: [],
   renderToken: 0
@@ -26,6 +27,7 @@ const statusLabels = {
 };
 
 const presets = {
+  landscape: { width: 1080, height: 608 },
   portrait: { width: 1080, height: 1350 },
   square: { width: 1080, height: 1080 }
 };
@@ -236,6 +238,7 @@ async function loadSelectedProjectImage() {
 
   revokeSourceObjectUrl();
   state.sourceImage = null;
+  state.renderSource = null;
 
   const record = await getImageRecord(project.id);
   if (!record?.blob) {
@@ -247,6 +250,7 @@ async function loadSelectedProjectImage() {
 
   state.sourceObjectUrl = URL.createObjectURL(record.blob);
   state.sourceImage = await loadImage(state.sourceObjectUrl);
+  state.renderSource = createRenderSource(state.sourceImage);
   $("sourceMeta").textContent = `${project.imageWidth} x ${project.imageHeight}`;
   $("imagePreview").innerHTML = "";
   const img = document.createElement("img");
@@ -320,7 +324,8 @@ function createConfig(mode, count) {
       mode: "horizontal",
       count: safeCount,
       cuts: equalCuts(safeCount),
-      outputPreset: $("outputPreset").value,
+      outputPreset: $("outputPreset").value || "auto",
+      manualOutputPreset: false,
       fitMode: $("fitMode").value,
       backgroundColor: $("backgroundColor").value,
       includeCover: $("includeCover").checked,
@@ -338,7 +343,8 @@ function createConfig(mode, count) {
       cols: grid.cols,
       rowCuts: equalCuts(grid.rows),
       colCuts: equalCuts(grid.cols),
-      outputPreset: $("outputPreset").value,
+      outputPreset: $("outputPreset").value || "auto",
+      manualOutputPreset: false,
       fitMode: $("fitMode").value,
       backgroundColor: $("backgroundColor").value,
       includeCover: $("includeCover").checked,
@@ -351,7 +357,8 @@ function createConfig(mode, count) {
     mode: "vertical",
     count: safeCount,
     cuts: equalCuts(safeCount),
-    outputPreset: $("outputPreset").value,
+    outputPreset: $("outputPreset").value || "auto",
+    manualOutputPreset: false,
     fitMode: $("fitMode").value,
     backgroundColor: $("backgroundColor").value,
     includeCover: $("includeCover").checked,
@@ -372,6 +379,10 @@ async function autoSplit(options = {}) {
   const mode = selectedMode === "auto" ? detectMode(project.imageWidth, project.imageHeight, desiredCount) : selectedMode;
   const config = createConfig(mode, desiredCount);
   refineConfigCuts(config, state.sourceImage);
+  const rects = createPanelRects(config, state.sourceImage.naturalWidth, state.sourceImage.naturalHeight);
+  config.outputPreset = "auto";
+  config.autoOutputPreset = outputPresetForRects(rects);
+  config.manualOutputPreset = false;
 
   project.splitConfig = config;
   project.updatedAt = new Date().toISOString();
@@ -453,7 +464,7 @@ function applyConfigToControls(config) {
   if (!config) return;
   $("splitCount").value = String(config.count || 4);
   $("splitMode").value = config.mode || "vertical";
-  $("outputPreset").value = config.outputPreset || "portrait";
+  $("outputPreset").value = config.outputPreset || "auto";
   $("fitMode").value = config.fitMode || "contain";
   $("backgroundColor").value = config.backgroundColor || "#f8fafc";
   $("includeCover").checked = !!config.includeCover;
@@ -474,7 +485,9 @@ function updateConfigFromControls() {
     ? { ...existing }
     : createConfig(mode, Number($("splitCount").value || 4));
 
-  next.outputPreset = $("outputPreset").value;
+  next.outputPreset = $("outputPreset").value || "auto";
+  next.autoOutputPreset = null;
+  next.manualOutputPreset = next.outputPreset !== "auto";
   next.fitMode = $("fitMode").value;
   next.backgroundColor = $("backgroundColor").value;
   next.includeCover = $("includeCover").checked;
@@ -554,7 +567,7 @@ function updateSelectedConfig(config) {
 function drawSourcePreview() {
   const canvas = $("sourceCanvas");
   const ctx = canvas.getContext("2d");
-  const image = state.sourceImage;
+  const image = state.renderSource || state.sourceImage;
   const project = selectedProject();
   if (!image || !project) {
     drawEmptySourceCanvas();
@@ -563,24 +576,26 @@ function drawSourcePreview() {
 
   const maxWidth = 1100;
   const maxHeight = 820;
-  const scale = Math.min(maxWidth / image.naturalWidth, maxHeight / image.naturalHeight, 1);
-  canvas.width = Math.max(320, Math.round(image.naturalWidth * scale));
-  canvas.height = Math.max(240, Math.round(image.naturalHeight * scale));
+  const width = sourceWidth(image);
+  const height = sourceHeight(image);
+  const scale = Math.min(maxWidth / width, maxHeight / height, 1);
+  canvas.width = Math.max(320, Math.round(width * scale));
+  canvas.height = Math.max(240, Math.round(height * scale));
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   ctx.fillStyle = "#eef2f5";
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
 
-  const rects = createPanelRects(project.splitConfig || createDefaultConfig(project), image.naturalWidth, image.naturalHeight);
+  const rects = createPanelRects(project.splitConfig || createDefaultConfig(project), width, height);
   ctx.save();
-  ctx.scale(canvas.width / image.naturalWidth, canvas.height / image.naturalHeight);
-  ctx.lineWidth = Math.max(3, image.naturalWidth / canvas.width * 2);
+  ctx.scale(canvas.width / width, canvas.height / height);
+  ctx.lineWidth = Math.max(3, width / canvas.width * 2);
   ctx.strokeStyle = "#06b6d4";
   ctx.fillStyle = "rgba(6, 182, 212, 0.14)";
   rects.forEach((rect, index) => {
     ctx.fillRect(rect.x, rect.y, rect.width, rect.height);
     ctx.strokeRect(rect.x, rect.y, rect.width, rect.height);
-    drawSourceBadge(ctx, rect, index + 1, image.naturalWidth / canvas.width);
+    drawSourceBadge(ctx, rect, index + 1, width / canvas.width);
   });
   ctx.restore();
 
@@ -617,13 +632,15 @@ function drawEmptySourceCanvas() {
 
 async function generateSlides() {
   const project = selectedProject();
-  const image = state.sourceImage;
+  const image = state.renderSource || state.sourceImage;
   if (!project || !image) return;
 
   const token = ++state.renderToken;
   const config = project.splitConfig || createDefaultConfig(project);
-  const output = presets[config.outputPreset] || presets.portrait;
-  const rects = createPanelRects(config, image.naturalWidth, image.naturalHeight);
+  const rects = createPanelRects(config, sourceWidth(image), sourceHeight(image));
+  const outputPreset = resolveOutputPreset(config, rects);
+  const output = presets[outputPreset] || presets.portrait;
+  config.autoOutputPreset = outputPreset;
   const nextSlides = [];
 
   if (config.includeCover) {
@@ -729,12 +746,12 @@ function drawCoverSlide(project, image, config, output) {
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 
   const topHeight = Math.round(canvas.height * 0.56);
-  const imageFit = fitRect(image.naturalWidth, image.naturalHeight, canvas.width, topHeight, "cover");
+  const imageFit = fitRect(sourceWidth(image), sourceHeight(image), canvas.width, topHeight, "cover");
   ctx.save();
   ctx.beginPath();
   ctx.rect(0, 0, canvas.width, topHeight);
   ctx.clip();
-  ctx.drawImage(image, 0, 0, image.naturalWidth, image.naturalHeight, (canvas.width - imageFit.width) / 2, (topHeight - imageFit.height) / 2, imageFit.width, imageFit.height);
+  ctx.drawImage(image, 0, 0, sourceWidth(image), sourceHeight(image), (canvas.width - imageFit.width) / 2, (topHeight - imageFit.height) / 2, imageFit.width, imageFit.height);
   ctx.fillStyle = "rgba(10, 20, 30, 0.20)";
   ctx.fillRect(0, 0, canvas.width, topHeight);
   ctx.restore();
@@ -876,7 +893,7 @@ function renderSlideGrid() {
 
   grid.innerHTML = state.slides.map((slide) => `
     <article class="slide-card">
-      <div class="slide-frame">
+        <div class="slide-frame" style="aspect-ratio: ${slide.width} / ${slide.height}">
         <img src="${slide.url}" alt="${slide.index}枚目">
         <span class="slide-index">${slide.index}枚目</span>
       </div>
@@ -896,7 +913,7 @@ function renderSlideGrid() {
 
 function renderPostPreview() {
   const root = $("postPreview");
-  root.innerHTML = state.slides.slice(0, 8).map((slide) => `<img src="${slide.url}" alt="${slide.index}枚目">`).join("");
+  root.innerHTML = state.slides.slice(0, 8).map((slide) => `<img src="${slide.url}" alt="${slide.index}枚目" style="aspect-ratio: ${slide.width} / ${slide.height}">`).join("");
 }
 
 async function deleteProject(id) {
@@ -912,6 +929,7 @@ async function deleteProject(id) {
     state.slides = [];
     revokeSourceObjectUrl();
     state.sourceImage = null;
+    state.renderSource = null;
   }
   saveProjects();
   renderAll();
@@ -1000,6 +1018,31 @@ function loadImage(src) {
   });
 }
 
+function createRenderSource(image) {
+  const width = image.naturalWidth;
+  const height = image.naturalHeight;
+  const maxSide = 3200;
+  const scale = Math.min(1, maxSide / Math.max(width, height));
+  if (scale >= 1) return image;
+
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(width * scale));
+  canvas.height = Math.max(1, Math.round(height * scale));
+  const ctx = canvas.getContext("2d");
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+  return canvas;
+}
+
+function sourceWidth(source) {
+  return source.naturalWidth || source.width || 1;
+}
+
+function sourceHeight(source) {
+  return source.naturalHeight || source.height || 1;
+}
+
 function equalCuts(count) {
   const safeCount = Math.max(1, Number(count) || 1);
   return Array.from({ length: Math.max(0, safeCount - 1) }, (_, index) => (index + 1) / safeCount);
@@ -1032,6 +1075,26 @@ function fitRect(sourceWidth, sourceHeight, maxWidth, maxHeight, mode) {
     width: Math.round(sourceWidth * scale),
     height: Math.round(sourceHeight * scale)
   };
+}
+
+function outputPresetForRects(rects) {
+  if (!rects.length) return "portrait";
+  const averageRatio = rects.reduce((sum, rect) => sum + rect.width / Math.max(1, rect.height), 0) / rects.length;
+  if (averageRatio >= 1.45) return "landscape";
+  if (averageRatio >= 0.82 && averageRatio <= 1.24) return "square";
+  return "portrait";
+}
+
+function resolveOutputPreset(config, rects) {
+  const autoPreset = outputPresetForRects(rects);
+  if (!config.outputPreset || config.outputPreset === "auto") return autoPreset;
+  if (config.outputPreset === "portrait" && config.manualOutputPreset !== true && autoPreset === "landscape") {
+    config.outputPreset = "auto";
+    config.autoOutputPreset = autoPreset;
+    if ($("outputPreset")) $("outputPreset").value = "auto";
+    return autoPreset;
+  }
+  return config.outputPreset;
 }
 
 function roundRect(ctx, x, y, width, height, radius) {
@@ -1127,4 +1190,3 @@ function toast(message) {
   clearTimeout(toast.timer);
   toast.timer = setTimeout(() => root.classList.remove("show"), 2600);
 }
-

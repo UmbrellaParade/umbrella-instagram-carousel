@@ -593,10 +593,9 @@ button:disabled {
 
 .mini-preview img {
   width: 100%;
-  aspect-ratio: 4 / 5;
   border: 1px solid var(--line);
   border-radius: 8px;
-  object-fit: cover;
+  object-fit: contain;
 }
 
 .toast {
@@ -688,4 +687,3 @@ button:disabled {
     border-top: 1px solid var(--line);
   }
 }
-
