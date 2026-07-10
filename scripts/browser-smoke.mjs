@@ -73,6 +73,9 @@ async function runSmoke() {
   if (!initial.firstSlideMeta.includes("1080 x 608")) {
     throw new Error(`Expected landscape output for wide panels, got ${initial.firstSlideMeta}`);
   }
+  if (!initial.trimChecked) {
+    throw new Error("Expected whitespace trimming to be enabled by default.");
+  }
 
     const withExtras = await evaluate(client, extrasTestSource());
     if (withExtras.slides < 6) {
@@ -143,17 +146,17 @@ function syntheticImageTestSource() {
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     const colors = ["#d9f4ea", "#e8f1ff", "#fff7ed", "#ffe4e6"];
     for (let i = 0; i < 4; i++) {
-      const y = i * 600 + 18;
+      const y = i * 600 + 110;
       ctx.fillStyle = colors[i];
-      ctx.fillRect(20, y, 1160, 564);
+      ctx.fillRect(42, y, 1116, 380);
       ctx.strokeStyle = "#17202a";
       ctx.lineWidth = 10;
-      ctx.strokeRect(20, y, 1160, 564);
+      ctx.strokeRect(42, y, 1116, 380);
       ctx.fillStyle = "#17202a";
       ctx.font = "900 160px system-ui, sans-serif";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillText(String(i + 1), 600, y + 282);
+      ctx.fillText(String(i + 1), 600, y + 190);
     }
     const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
     const file = new File([blob], "synthetic-vertical-4panel.png", { type: "image/png" });
@@ -169,7 +172,8 @@ function syntheticImageTestSource() {
       slideCount: document.querySelector("#slideCount")?.textContent || "",
       projectCards: document.querySelectorAll(".project-card").length,
       firstSlide: document.querySelector(".slide-card h4")?.textContent || "",
-      firstSlideMeta: document.querySelector(".slide-card p")?.textContent || ""
+      firstSlideMeta: document.querySelector(".slide-card p")?.textContent || "",
+      trimChecked: document.querySelector("#trimWhitespace")?.checked || false
     };
   }})()`;
 }

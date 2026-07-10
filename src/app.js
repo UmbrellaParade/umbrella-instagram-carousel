@@ -104,7 +104,7 @@ function bindEvents() {
     autoSplit();
   });
 
-  for (const id of ["splitCount", "splitMode", "outputPreset", "fitMode", "backgroundColor", "includeCover", "includeCta", "ctaText"]) {
+  for (const id of ["splitCount", "splitMode", "outputPreset", "fitMode", "backgroundColor", "trimWhitespace", "includeCover", "includeCta", "ctaText"]) {
     $(id).addEventListener("input", () => {
       updateConfigFromControls();
       if (state.sourceImage) generateSlides();
@@ -328,6 +328,7 @@ function createConfig(mode, count) {
       manualOutputPreset: false,
       fitMode: $("fitMode").value,
       backgroundColor: $("backgroundColor").value,
+      trimWhitespace: $("trimWhitespace").checked,
       includeCover: $("includeCover").checked,
       includeCta: $("includeCta").checked,
       ctaText: $("ctaText").value
@@ -347,6 +348,7 @@ function createConfig(mode, count) {
       manualOutputPreset: false,
       fitMode: $("fitMode").value,
       backgroundColor: $("backgroundColor").value,
+      trimWhitespace: $("trimWhitespace").checked,
       includeCover: $("includeCover").checked,
       includeCta: $("includeCta").checked,
       ctaText: $("ctaText").value
@@ -361,6 +363,7 @@ function createConfig(mode, count) {
     manualOutputPreset: false,
     fitMode: $("fitMode").value,
     backgroundColor: $("backgroundColor").value,
+    trimWhitespace: $("trimWhitespace").checked,
     includeCover: $("includeCover").checked,
     includeCta: $("includeCta").checked,
     ctaText: $("ctaText").value
@@ -467,6 +470,7 @@ function applyConfigToControls(config) {
   $("outputPreset").value = config.outputPreset || "auto";
   $("fitMode").value = config.fitMode || "contain";
   $("backgroundColor").value = config.backgroundColor || "#f8fafc";
+  $("trimWhitespace").checked = config.trimWhitespace !== false;
   $("includeCover").checked = !!config.includeCover;
   $("includeCta").checked = !!config.includeCta;
   $("ctaText").value = config.ctaText || "保存してあとで読む";
@@ -490,6 +494,7 @@ function updateConfigFromControls() {
   next.manualOutputPreset = next.outputPreset !== "auto";
   next.fitMode = $("fitMode").value;
   next.backgroundColor = $("backgroundColor").value;
+  next.trimWhitespace = $("trimWhitespace").checked;
   next.includeCover = $("includeCover").checked;
   next.includeCta = $("includeCta").checked;
   next.ctaText = $("ctaText").value;
@@ -638,7 +643,8 @@ async function generateSlides() {
   const token = ++state.renderToken;
   const config = project.splitConfig || createDefaultConfig(project);
   const rects = createPanelRects(config, sourceWidth(image), sourceHeight(image));
-  const outputPreset = resolveOutputPreset(config, rects);
+  const drawRects = config.trimWhitespace === false ? rects : rects.map((rect) => trimRectToContent(image, rect));
+  const outputPreset = resolveOutputPreset(config, drawRects);
   const output = presets[outputPreset] || presets.portrait;
   config.autoOutputPreset = outputPreset;
   const nextSlides = [];
@@ -648,8 +654,8 @@ async function generateSlides() {
     nextSlides.push(cover);
   }
 
-  for (let index = 0; index < rects.length; index++) {
-    const canvas = drawSlideFromRect(image, rects[index], config, output);
+  for (let index = 0; index < drawRects.length; index++) {
+    const canvas = drawSlideFromRect(image, drawRects[index], config, output);
     const slide = await canvasToSlideBlob(canvas, nextSlides.length + 1, `panel-${index + 1}`, project);
     nextSlides.push(slide);
   }
@@ -709,6 +715,79 @@ function createPanelRects(config, width, height) {
     width,
     height: Math.round((points[index + 1] - start) * height)
   }));
+}
+
+function trimRectToContent(image, rect) {
+  const scanMax = 520;
+  const scale = Math.min(1, scanMax / Math.max(rect.width, rect.height));
+  const scanWidth = Math.max(1, Math.round(rect.width * scale));
+  const scanHeight = Math.max(1, Math.round(rect.height * scale));
+  const canvas = document.createElement("canvas");
+  canvas.width = scanWidth;
+  canvas.height = scanHeight;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  ctx.drawImage(image, rect.x, rect.y, rect.width, rect.height, 0, 0, scanWidth, scanHeight);
+
+  const data = ctx.getImageData(0, 0, scanWidth, scanHeight).data;
+  let minX = scanWidth;
+  let minY = scanHeight;
+  let maxX = -1;
+  let maxY = -1;
+  let contentPixels = 0;
+
+  for (let y = 0; y < scanHeight; y++) {
+    for (let x = 0; x < scanWidth; x++) {
+      const idx = (y * scanWidth + x) * 4;
+      if (!pixelLooksLikeContent(data[idx], data[idx + 1], data[idx + 2], data[idx + 3])) continue;
+      minX = Math.min(minX, x);
+      minY = Math.min(minY, y);
+      maxX = Math.max(maxX, x);
+      maxY = Math.max(maxY, y);
+      contentPixels++;
+    }
+  }
+
+  const area = scanWidth * scanHeight;
+  if (contentPixels < area * 0.004 || maxX < minX || maxY < minY) return rect;
+
+  const pad = Math.max(8, Math.round(Math.min(scanWidth, scanHeight) * 0.035));
+  minX = Math.max(0, minX - pad);
+  minY = Math.max(0, minY - pad);
+  maxX = Math.min(scanWidth - 1, maxX + pad);
+  maxY = Math.min(scanHeight - 1, maxY + pad);
+
+  const trimmed = {
+    x: Math.round(rect.x + minX / scale),
+    y: Math.round(rect.y + minY / scale),
+    width: Math.round((maxX - minX + 1) / scale),
+    height: Math.round((maxY - minY + 1) / scale)
+  };
+
+  if (trimmed.width < rect.width * 0.18 || trimmed.height < rect.height * 0.08) return rect;
+  if (trimmed.width >= rect.width * 0.97 && trimmed.height >= rect.height * 0.97) return rect;
+  return clampRect(trimmed, rect);
+}
+
+function pixelLooksLikeContent(r, g, b, a) {
+  if (a < 20) return false;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const brightness = (r + g + b) / 3;
+  const saturation = max - min;
+  return brightness < 242 || saturation > 18;
+}
+
+function clampRect(trimmed, bounds) {
+  const x = clamp(trimmed.x, bounds.x, bounds.x + bounds.width - 1);
+  const y = clamp(trimmed.y, bounds.y, bounds.y + bounds.height - 1);
+  const right = clamp(trimmed.x + trimmed.width, x + 1, bounds.x + bounds.width);
+  const bottom = clamp(trimmed.y + trimmed.height, y + 1, bounds.y + bounds.height);
+  return {
+    x,
+    y,
+    width: right - x,
+    height: bottom - y
+  };
 }
 
 function drawSlideFromRect(image, rect, config, output) {
