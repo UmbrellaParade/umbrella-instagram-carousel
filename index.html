@@ -21,6 +21,8 @@
       </div>
     </header>
 
+    <p class="startup-error" id="startupError" role="alert" hidden></p>
+
     <main class="app-shell">
       <nav class="side-nav" aria-label="画面切り替え">
         <button class="nav-button active" type="button" data-view="home">ホーム</button>
@@ -85,6 +87,14 @@
                   <dd>未接続</dd>
                 </div>
               </dl>
+              <p class="storage-note">
+                ブラウザーの保存領域だけに残ります。履歴やサイトデータを消すと失われるので、定期的にバックアップしてください。
+              </p>
+              <div class="button-row">
+                <button class="secondary" type="button" id="exportBackup">バックアップを書き出す</button>
+                <button class="secondary" type="button" id="importBackup">バックアップを読み込む</button>
+              </div>
+              <input id="backupInput" type="file" accept=".zip,application/zip" hidden>
             </section>
           </div>
         </section>
@@ -178,7 +188,7 @@
             <section class="panel control-panel">
               <label class="field">
                 <span>分割</span>
-                <input id="splitCount" type="number" min="4" max="8" value="4">
+                <input id="splitCount" type="number" min="2" max="12" value="4">
               </label>
               <label class="field">
                 <span>方向</span>
@@ -187,6 +197,14 @@
                   <option value="vertical">縦に分割</option>
                   <option value="horizontal">横に分割</option>
                   <option value="grid">グリッド</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>読み順</span>
+                <select id="readingOrder">
+                  <option value="rtl-column">右列→左列（4コマ折り返し）</option>
+                  <option value="rtl-row">右→左（行送り）</option>
+                  <option value="ltr-row">左→右（横書き）</option>
                 </select>
               </label>
               <label class="field">
@@ -227,6 +245,7 @@
               <h3>分割プレビュー</h3>
               <span id="slideCount">0枚</span>
             </div>
+            <p class="inline-warning" id="slideWarning" role="status" hidden></p>
             <div class="slide-grid" id="slideGrid"></div>
           </section>
         </section>
@@ -238,6 +257,7 @@
               <h2>投稿</h2>
             </div>
             <div class="button-row">
+              <button class="secondary" type="button" id="copyCaption">投稿文をコピー</button>
               <button class="secondary" type="button" id="markWaiting">投稿待ちにする</button>
               <button class="primary" type="button" id="markPosted">投稿済みにする</button>
             </div>
@@ -246,11 +266,11 @@
           <div class="content-grid two">
             <section class="panel">
               <label class="field">
-                <span>Instagram投稿文</span>
+                <span>Instagram投稿文 <em class="counter" id="captionCounter">0 / 2200文字</em></span>
                 <textarea id="captionText" rows="8"></textarea>
               </label>
               <label class="field">
-                <span>ハッシュタグ</span>
+                <span>ハッシュタグ <em class="counter" id="hashtagCounter">3 / 30個</em></span>
                 <textarea id="hashtagText" rows="4">#UmbrellaParade #4コマ漫画 #創作漫画</textarea>
               </label>
             </section>

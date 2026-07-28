@@ -1,9 +1,23 @@
+import { createZipBlob, readZipEntries } from "./zip.js";
+
 const STORAGE_KEY = "umbrellaInstagramCarousel.v1.projects";
 const SELECTED_KEY = "umbrellaInstagramCarousel.v1.selectedProjectId";
 const FILTER_KEY = "umbrellaInstagramCarousel.v1.statusFilter";
 const DB_NAME = "umbrellaInstagramCarouselPhase1";
 const DB_VERSION = 1;
 const IMAGE_STORE = "images";
+const BACKUP_FORMAT = "umbrella-instagram-carousel-backup/v1";
+
+// Instagram limits that the export has to respect.
+const MIN_SLIDES = 2;
+const MAX_SLIDES = 20;
+const MAX_CAPTION_LENGTH = 2200;
+const MAX_HASHTAGS = 30;
+
+const MIN_SPLIT = 2;
+const MAX_SPLIT = 12;
+
+const DEFAULT_READING_ORDER = "rtl-column";
 
 const state = {
   db: null,
@@ -32,7 +46,19 @@ const presets = {
   square: { width: 1080, height: 1080 }
 };
 
-document.addEventListener("DOMContentLoaded", init);
+document.addEventListener("DOMContentLoaded", () => {
+  init().catch((error) => {
+    console.error(error);
+    showStartupError(error);
+  });
+});
+
+function showStartupError(error) {
+  const banner = $("startupError");
+  if (!banner) return;
+  banner.textContent = `起動に失敗しました: ${error?.message || error}。ブラウザーのプライベートモードではIndexedDBが使えないことがあります。`;
+  banner.hidden = false;
+}
 
 async function init() {
   state.db = await openImageDb();
@@ -104,7 +130,7 @@ function bindEvents() {
     autoSplit();
   });
 
-  for (const id of ["splitCount", "splitMode", "outputPreset", "fitMode", "backgroundColor", "trimWhitespace", "includeCover", "includeCta", "ctaText"]) {
+  for (const id of ["splitCount", "splitMode", "readingOrder", "outputPreset", "fitMode", "backgroundColor", "trimWhitespace", "includeCover", "includeCta", "ctaText"]) {
     $(id).addEventListener("input", () => {
       updateConfigFromControls();
       if (state.sourceImage) generateSlides();
@@ -114,14 +140,42 @@ function bindEvents() {
   $("downloadAll").addEventListener("click", downloadAllSlides);
   $("captionText").addEventListener("input", updatePostDraft);
   $("hashtagText").addEventListener("input", updatePostDraft);
+  $("copyCaption").addEventListener("click", copyCaptionToClipboard);
   $("markWaiting").addEventListener("click", () => updateSelectedStatus("waiting"));
   $("markPosted").addEventListener("click", () => updateSelectedStatus("posted"));
+  $("exportBackup").addEventListener("click", exportBackup);
+  $("importBackup").addEventListener("click", () => $("backupInput").click());
+  $("backupInput").addEventListener("change", (event) => {
+    const file = event.target.files?.[0];
+    if (file) importBackup(file);
+    event.target.value = "";
+  });
   $("clearDone").addEventListener("click", () => {
     state.statusFilter = state.statusFilter === "posted" ? "all" : "posted";
     localStorage.setItem(FILTER_KEY, state.statusFilter);
     showView("select");
     renderProjectList();
     renderFilterButtons();
+  });
+
+  // Delegated so re-rendered lists never lose their handlers, and so the
+  // dashboard shortcuts keep working when the project list renders empty.
+  document.addEventListener("click", (event) => {
+    const select = event.target.closest("[data-select-project]");
+    if (select) {
+      selectProject(select.dataset.selectProject);
+      return;
+    }
+    const remove = event.target.closest("[data-delete-project]");
+    if (remove) {
+      deleteProject(remove.dataset.deleteProject);
+      return;
+    }
+    const download = event.target.closest("[data-download-slide]");
+    if (download) {
+      const slide = state.slides.find((item) => item.index === Number(download.dataset.downloadSlide));
+      if (slide) downloadBlob(slide.blob, slide.fileName);
+    }
   });
 }
 
@@ -286,6 +340,7 @@ function updateSelectedProjectFromFields() {
 }
 
 function updatePostDraft() {
+  renderCaptionCounters();
   const project = selectedProject();
   if (!project) return;
 
@@ -316,49 +371,13 @@ function createDefaultConfig(project = selectedProject()) {
 }
 
 function createConfig(mode, count) {
-  const safeCount = clamp(Math.round(count || 4), 4, 8);
+  const safeCount = clamp(Math.round(count || 4), MIN_SPLIT, MAX_SPLIT);
   const actualMode = mode === "auto" ? "vertical" : mode;
 
-  if (actualMode === "horizontal") {
-    return {
-      mode: "horizontal",
-      count: safeCount,
-      cuts: equalCuts(safeCount),
-      outputPreset: $("outputPreset").value || "auto",
-      manualOutputPreset: false,
-      fitMode: $("fitMode").value,
-      backgroundColor: $("backgroundColor").value,
-      trimWhitespace: $("trimWhitespace").checked,
-      includeCover: $("includeCover").checked,
-      includeCta: $("includeCta").checked,
-      ctaText: $("ctaText").value
-    };
-  }
-
-  if (actualMode === "grid") {
-    const grid = gridShape(safeCount);
-    return {
-      mode: "grid",
-      count: safeCount,
-      rows: grid.rows,
-      cols: grid.cols,
-      rowCuts: equalCuts(grid.rows),
-      colCuts: equalCuts(grid.cols),
-      outputPreset: $("outputPreset").value || "auto",
-      manualOutputPreset: false,
-      fitMode: $("fitMode").value,
-      backgroundColor: $("backgroundColor").value,
-      trimWhitespace: $("trimWhitespace").checked,
-      includeCover: $("includeCover").checked,
-      includeCta: $("includeCta").checked,
-      ctaText: $("ctaText").value
-    };
-  }
-
-  return {
-    mode: "vertical",
+  const base = {
+    mode: actualMode,
     count: safeCount,
-    cuts: equalCuts(safeCount),
+    readingOrder: $("readingOrder").value || DEFAULT_READING_ORDER,
     outputPreset: $("outputPreset").value || "auto",
     manualOutputPreset: false,
     fitMode: $("fitMode").value,
@@ -368,6 +387,19 @@ function createConfig(mode, count) {
     includeCta: $("includeCta").checked,
     ctaText: $("ctaText").value
   };
+
+  if (actualMode === "grid") {
+    const grid = gridShape(safeCount);
+    return {
+      ...base,
+      rows: grid.rows,
+      cols: grid.cols,
+      rowCuts: equalCuts(grid.rows),
+      colCuts: equalCuts(grid.cols)
+    };
+  }
+
+  return { ...base, cuts: equalCuts(safeCount) };
 }
 
 async function autoSplit(options = {}) {
@@ -377,7 +409,7 @@ async function autoSplit(options = {}) {
     return;
   }
 
-  const desiredCount = clamp(Number($("splitCount").value || 4), 4, 8);
+  const desiredCount = clamp(Number($("splitCount").value || 4), MIN_SPLIT, MAX_SPLIT);
   const selectedMode = $("splitMode").value;
   const mode = selectedMode === "auto" ? detectMode(project.imageWidth, project.imageHeight, desiredCount) : selectedMode;
   const config = createConfig(mode, desiredCount);
@@ -467,6 +499,7 @@ function applyConfigToControls(config) {
   if (!config) return;
   $("splitCount").value = String(config.count || 4);
   $("splitMode").value = config.mode || "vertical";
+  $("readingOrder").value = config.readingOrder || DEFAULT_READING_ORDER;
   $("outputPreset").value = config.outputPreset || "auto";
   $("fitMode").value = config.fitMode || "contain";
   $("backgroundColor").value = config.backgroundColor || "#f8fafc";
@@ -489,6 +522,7 @@ function updateConfigFromControls() {
     ? { ...existing }
     : createConfig(mode, Number($("splitCount").value || 4));
 
+  next.readingOrder = $("readingOrder").value || DEFAULT_READING_ORDER;
   next.outputPreset = $("outputPreset").value || "auto";
   next.autoOutputPreset = null;
   next.manualOutputPreset = next.outputPreset !== "auto";
@@ -611,6 +645,9 @@ function drawSourceBadge(ctx, rect, number, scale) {
   const size = Math.max(32 * scale, Math.min(rect.width, rect.height) * 0.16);
   const x = rect.x + Math.max(10 * scale, rect.width * 0.025);
   const y = rect.y + Math.max(10 * scale, rect.height * 0.025);
+  // Without save/restore the badge colours leak back into the caller and the
+  // remaining panel overlays get painted opaque white.
+  ctx.save();
   ctx.fillStyle = "rgba(23, 32, 42, 0.82)";
   roundRect(ctx, x, y, size, size, size * 0.24);
   ctx.fill();
@@ -619,6 +656,7 @@ function drawSourceBadge(ctx, rect, number, scale) {
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.fillText(String(number), x + size / 2, y + size / 2);
+  ctx.restore();
 }
 
 function drawEmptySourceCanvas() {
@@ -680,32 +718,47 @@ async function generateSlides() {
 
 function createPanelRects(config, width, height) {
   if (!config) return [];
+  const order = config.readingOrder || DEFAULT_READING_ORDER;
+  const rightToLeft = order !== "ltr-row";
+
   if (config.mode === "horizontal") {
     const points = [0, ...normalizeCuts(config.cuts || equalCuts(config.count)), 1];
-    return points.slice(0, -1).map((start, index) => ({
+    const rects = points.slice(0, -1).map((start, index) => ({
       x: Math.round(start * width),
       y: 0,
       width: Math.round((points[index + 1] - start) * width),
       height
     }));
+    return rightToLeft ? rects.reverse() : rects;
   }
 
   if (config.mode === "grid") {
     const rowPoints = [0, ...normalizeCuts(config.rowCuts || equalCuts(config.rows || 2)), 1];
     const colPoints = [0, ...normalizeCuts(config.colCuts || equalCuts(config.cols || 2)), 1];
+    const rowCount = rowPoints.length - 1;
+    const colCount = colPoints.length - 1;
+
+    const cellAt = (row, col) => ({
+      x: Math.round(colPoints[col] * width),
+      y: Math.round(rowPoints[row] * height),
+      width: Math.round((colPoints[col + 1] - colPoints[col]) * width),
+      height: Math.round((rowPoints[row + 1] - rowPoints[row]) * height)
+    });
+    const colAt = (index) => (rightToLeft ? colCount - 1 - index : index);
+
     const rects = [];
-    for (let row = 0; row < rowPoints.length - 1; row++) {
-      for (let col = 0; col < colPoints.length - 1; col++) {
-        if (rects.length >= config.count) break;
-        rects.push({
-          x: Math.round(colPoints[col] * width),
-          y: Math.round(rowPoints[row] * height),
-          width: Math.round((colPoints[col + 1] - colPoints[col]) * width),
-          height: Math.round((rowPoints[row + 1] - rowPoints[row]) * height)
-        });
+    if (order === "rtl-column") {
+      // A 4-koma strip folded into columns: read one column top to bottom,
+      // then move to the next column leftwards.
+      for (let col = 0; col < colCount; col++) {
+        for (let row = 0; row < rowCount; row++) rects.push(cellAt(row, colAt(col)));
+      }
+    } else {
+      for (let row = 0; row < rowCount; row++) {
+        for (let col = 0; col < colCount; col++) rects.push(cellAt(row, colAt(col)));
       }
     }
-    return rects;
+    return rects.slice(0, config.count);
   }
 
   const points = [0, ...normalizeCuts(config.cuts || equalCuts(config.count)), 1];
@@ -947,13 +1000,6 @@ function renderProjectList() {
       </div>
     </article>
   `).join("");
-
-  $$("[data-select-project]").forEach((button) => {
-    button.addEventListener("click", () => selectProject(button.dataset.selectProject));
-  });
-  $$("[data-delete-project]").forEach((button) => {
-    button.addEventListener("click", () => deleteProject(button.dataset.deleteProject));
-  });
 }
 
 function renderFilterButtons() {
@@ -964,6 +1010,7 @@ function renderFilterButtons() {
 
 function renderSlideGrid() {
   $("slideCount").textContent = `${state.slides.length}枚`;
+  renderSlideWarning();
   const grid = $("slideGrid");
   if (!state.slides.length) {
     grid.innerHTML = `<div class="empty">分割プレビューはまだありません。</div>`;
@@ -981,23 +1028,82 @@ function renderSlideGrid() {
       <button type="button" data-download-slide="${slide.index}">ダウンロード</button>
     </article>
   `).join("");
+}
 
-  $$("[data-download-slide]").forEach((button) => {
-    button.addEventListener("click", () => {
-      const slide = state.slides.find((item) => item.index === Number(button.dataset.downloadSlide));
-      if (slide) downloadBlob(slide.blob, slide.fileName);
-    });
-  });
+function renderSlideWarning() {
+  const warning = $("slideWarning");
+  const count = state.slides.length;
+  if (!count) {
+    warning.hidden = true;
+    return;
+  }
+  if (count > MAX_SLIDES) {
+    warning.hidden = false;
+    warning.className = "inline-warning error";
+    warning.textContent = `Instagramのカルーセルは最大${MAX_SLIDES}枚です。現在${count}枚なので${count - MAX_SLIDES}枚減らしてください。`;
+    return;
+  }
+  if (count < MIN_SLIDES) {
+    warning.hidden = false;
+    warning.className = "inline-warning error";
+    warning.textContent = `カルーセル投稿には${MIN_SLIDES}枚以上必要です。`;
+    return;
+  }
+  warning.hidden = true;
 }
 
 function renderPostPreview() {
   const root = $("postPreview");
   root.innerHTML = state.slides.slice(0, 8).map((slide) => `<img src="${slide.url}" alt="${slide.index}枚目" style="aspect-ratio: ${slide.width} / ${slide.height}">`).join("");
+  renderCaptionCounters();
+}
+
+function captionPayload() {
+  const caption = $("captionText").value.trim();
+  const hashtags = $("hashtagText").value.trim();
+  return [caption, hashtags].filter(Boolean).join("\n\n");
+}
+
+function countHashtags(text) {
+  return (String(text).match(/#[^\s#]+/g) || []).length;
+}
+
+function renderCaptionCounters() {
+  const payload = captionPayload();
+  // Instagram counts the hashtag block as part of the same caption field.
+  const length = Array.from(payload).length;
+  const tags = countHashtags($("hashtagText").value);
+
+  const captionMeter = $("captionCounter");
+  captionMeter.textContent = `${length} / ${MAX_CAPTION_LENGTH}文字`;
+  captionMeter.classList.toggle("over", length > MAX_CAPTION_LENGTH);
+
+  const hashtagMeter = $("hashtagCounter");
+  hashtagMeter.textContent = `${tags} / ${MAX_HASHTAGS}個`;
+  hashtagMeter.classList.toggle("over", tags > MAX_HASHTAGS);
+}
+
+async function copyCaptionToClipboard() {
+  const payload = captionPayload();
+  if (!payload) {
+    toast("コピーする投稿文がありません。");
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(payload);
+    toast("投稿文とハッシュタグをコピーしました。");
+  } catch {
+    // Clipboard access is blocked on insecure origins and in some browsers.
+    $("captionText").focus();
+    $("captionText").select();
+    toast("コピーできませんでした。手動でコピーしてください。");
+  }
 }
 
 async function deleteProject(id) {
   const project = state.projects.find((item) => item.id === id);
   if (!project) return;
+  if (!confirm(`「${project.title || project.fileName || "無題"}」を削除します。よろしいですか？`)) return;
 
   await deleteImageRecord(id);
   state.projects = state.projects.filter((item) => item.id !== id);
@@ -1017,15 +1123,117 @@ async function deleteProject(id) {
   toast("削除しました。");
 }
 
-function downloadAllSlides() {
+// One ZIP instead of N sequential clicks: browsers block repeated automatic
+// downloads, and a single archive keeps the carousel order in the file names.
+async function downloadAllSlides() {
   if (!state.slides.length) {
     toast("ダウンロードできる画像がありません。");
     return;
   }
-  state.slides.forEach((slide, index) => {
-    setTimeout(() => downloadBlob(slide.blob, slide.fileName), index * 180);
-  });
-  toast(`${state.slides.length}枚をダウンロードします。`);
+
+  try {
+    const entries = await Promise.all(state.slides.map(async (slide) => ({
+      name: slide.fileName,
+      data: new Uint8Array(await slide.blob.arrayBuffer())
+    })));
+    const project = selectedProject();
+    const zipName = `${safeFileName(project?.title || "instagram-carousel")}_carousel.zip`;
+    downloadBlob(createZipBlob(entries), zipName);
+    toast(`${state.slides.length}枚をZIPにまとめました。`);
+  } catch (error) {
+    console.error(error);
+    toast(`ZIPの作成に失敗しました: ${error.message}`);
+  }
+}
+
+async function exportBackup() {
+  if (!state.projects.length) {
+    toast("バックアップする漫画がありません。");
+    return;
+  }
+
+  try {
+    const entries = [];
+    const manifest = {
+      format: BACKUP_FORMAT,
+      exportedAt: new Date().toISOString(),
+      projects: state.projects
+    };
+
+    for (const project of state.projects) {
+      const record = await getImageRecord(project.id);
+      if (!record?.blob) continue;
+      const name = `images/${project.id}${imageExtension(record.type || record.blob.type)}`;
+      entries.push({ name, data: new Uint8Array(await record.blob.arrayBuffer()) });
+      manifest.projects = manifest.projects.map((item) => (
+        item.id === project.id ? { ...item, imageFile: name, imageType: record.type || record.blob.type } : item
+      ));
+    }
+
+    entries.unshift({ name: "projects.json", data: JSON.stringify(manifest, null, 2) });
+    const stamp = new Date().toISOString().slice(0, 10);
+    downloadBlob(createZipBlob(entries), `umbrella-instagram-carousel-backup_${stamp}.zip`);
+    toast(`${state.projects.length}件をバックアップしました。`);
+  } catch (error) {
+    console.error(error);
+    toast(`バックアップに失敗しました: ${error.message}`);
+  }
+}
+
+async function importBackup(file) {
+  try {
+    const entries = await readZipEntries(file);
+    const manifestEntry = entries.find((entry) => entry.name === "projects.json");
+    if (!manifestEntry) throw new Error("projects.json が見つかりません。");
+
+    const manifest = JSON.parse(new TextDecoder().decode(manifestEntry.data));
+    if (manifest.format !== BACKUP_FORMAT) throw new Error("対応していないバックアップ形式です。");
+    if (!Array.isArray(manifest.projects)) throw new Error("projects.json の内容が不正です。");
+
+    const byName = new Map(entries.map((entry) => [entry.name, entry.data]));
+    const existing = new Set(state.projects.map((project) => project.id));
+    let restored = 0;
+
+    for (const incoming of manifest.projects) {
+      if (!incoming?.id || existing.has(incoming.id)) continue;
+      const { imageFile, imageType, ...project } = incoming;
+      const data = imageFile ? byName.get(imageFile) : null;
+      if (data) {
+        await putImageRecord({
+          id: project.id,
+          name: project.fileName || `${project.id}.png`,
+          type: imageType || "image/png",
+          blob: new Blob([data], { type: imageType || "image/png" }),
+          width: project.imageWidth,
+          height: project.imageHeight,
+          updatedAt: project.updatedAt || new Date().toISOString()
+        });
+      }
+      state.projects.push(project);
+      existing.add(project.id);
+      restored++;
+    }
+
+    if (!restored) {
+      toast("追加された漫画はありません（すべて登録済みです）。");
+      return;
+    }
+
+    state.projects.sort((a, b) => String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")));
+    saveProjects();
+    renderAll();
+    toast(`${restored}件を復元しました。`);
+  } catch (error) {
+    console.error(error);
+    toast(`復元に失敗しました: ${error.message}`);
+  }
+}
+
+function imageExtension(type) {
+  if (type === "image/jpeg") return ".jpg";
+  if (type === "image/webp") return ".webp";
+  if (type === "image/gif") return ".gif";
+  return ".png";
 }
 
 function downloadBlob(blob, fileName) {

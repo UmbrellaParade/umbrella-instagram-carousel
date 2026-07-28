@@ -177,6 +177,56 @@ button:disabled {
   font-weight: 800;
 }
 
+.field span {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.counter {
+  font-style: normal;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+.counter.over {
+  color: var(--rose);
+}
+
+.startup-error {
+  margin: 0;
+  padding: 14px 24px;
+  background: #fee2e2;
+  border-bottom: 1px solid #fca5a5;
+  color: #7f1d1d;
+  font-weight: 800;
+  font-size: 14px;
+}
+
+.inline-warning {
+  margin: 0 0 12px;
+  padding: 10px 14px;
+  border-radius: 8px;
+  background: var(--teal-weak);
+  color: var(--teal);
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.inline-warning.error {
+  background: #fee2e2;
+  color: #9f1239;
+}
+
+.storage-note {
+  margin: 14px 0 12px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.7;
+}
+
 .primary,
 .secondary,
 .disabled {
